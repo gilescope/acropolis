@@ -1,6 +1,6 @@
 mod conversions;
 pub mod server;
-mod service;
+pub mod service;
 mod stats;
 mod utxo_events;
 

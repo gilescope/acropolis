@@ -52,12 +52,22 @@ impl MidnightConfig {
         Ok(cfg)
     }
 
-    pub fn grpc_socket_addr(&self) -> Result<SocketAddr> {
-        self.grpc_bind_address.parse().map_err(|e| {
-            anyhow!(
-                "invalid grpc_bind_address '{}': {e}",
-                self.grpc_bind_address
-            )
-        })
+    /// Socket address to serve gRPC on, or `None` when the server is
+    /// disabled (`grpc-bind-address = "disabled"` or empty) — useful when
+    /// the module is embedded in a host application that queries
+    /// [`crate::embedded_service`] directly instead.
+    pub fn grpc_socket_addr(&self) -> Result<Option<SocketAddr>> {
+        if self.grpc_bind_address.is_empty() || self.grpc_bind_address == "disabled" {
+            return Ok(None);
+        }
+        self.grpc_bind_address
+            .parse()
+            .map(Some)
+            .map_err(|e| {
+                anyhow!(
+                    "invalid grpc_bind_address '{}': {e}",
+                    self.grpc_bind_address
+                )
+            })
     }
 }

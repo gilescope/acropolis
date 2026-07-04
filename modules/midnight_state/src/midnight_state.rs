@@ -19,13 +19,27 @@ use tracing::{error, info, warn};
 mod epoch_totals;
 
 mod configuration;
-mod grpc;
+pub mod grpc;
 mod indexes;
 mod state;
 mod types;
 
 use crate::configuration::MidnightConfig;
+use crate::grpc::service::MidnightStateService;
 use state::State;
+use std::sync::OnceLock;
+
+/// Handle to the query service of the (single) `MidnightState` instance in
+/// this process, for hosts that embed the module and want to call the
+/// service directly — same semantics as the gRPC API, minus the transport
+/// and codec. Populated during module init; `None` before that (or if the
+/// module is not registered/configured).
+static EMBEDDED_SERVICE: OnceLock<MidnightStateService> = OnceLock::new();
+
+/// Query service of the running `MidnightState` module, if it has started.
+pub fn embedded_service() -> Option<MidnightStateService> {
+    EMBEDDED_SERVICE.get().cloned()
+}
 
 declare_cardano_reader!(
     AddressDeltasReader,
@@ -128,6 +142,11 @@ impl MidnightState {
         )));
         let grpc_history = history.clone();
         let grpc_context = context.clone();
+
+        // Expose the query service to embedding hosts.
+        let _ = EMBEDDED_SERVICE
+            .set(MidnightStateService::new(grpc_history.clone(), grpc_context.clone()));
+
         // Start the main run loop
         context.run(async move {
             Self::run(
@@ -141,12 +160,16 @@ impl MidnightState {
             .unwrap_or_else(|e| error!("Failed: {e}"));
         });
 
-        // Start the gRPC server
-        context.run(async move {
-            crate::grpc::server::run(grpc_history, grpc_context, addr)
-                .await
-                .unwrap_or_else(|e| error!("gRPC server failed: {e}"));
-        });
+        // Start the gRPC server, unless disabled
+        if let Some(addr) = addr {
+            context.run(async move {
+                crate::grpc::server::run(grpc_history, grpc_context, addr)
+                    .await
+                    .unwrap_or_else(|e| error!("gRPC server failed: {e}"));
+            });
+        } else {
+            info!("gRPC server disabled; state served via embedded_service()");
+        }
 
         Ok(())
     }
