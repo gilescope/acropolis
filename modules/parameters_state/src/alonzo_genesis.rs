@@ -11,11 +11,36 @@ use anyhow::{bail, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 
-#[derive(Deserialize, Clone)]
-#[serde(untagged)]
+#[derive(Clone)]
 pub enum AlonzoCostModel {
     Map(HashMap<String, i64>),
     Vector(Vec<i64>),
+}
+
+// Hand-written for the same reason as `ChameleonFraction` in
+// acropolis_common: derived untagged enums cannot match numbers when the
+// host process enables serde_json's `arbitrary_precision`.
+impl<'de> Deserialize<'de> for AlonzoCostModel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let int = |v: &serde_json::Value| {
+            v.as_i64().ok_or_else(|| D::Error::custom("cost model: expected integer"))
+        };
+        match &value {
+            serde_json::Value::Object(map) => Ok(AlonzoCostModel::Map(
+                map.iter()
+                    .map(|(k, v)| Ok((k.clone(), int(v)?)))
+                    .collect::<Result<HashMap<_, _>, D::Error>>()?,
+            )),
+            serde_json::Value::Array(items) => Ok(AlonzoCostModel::Vector(
+                items.iter().map(int).collect::<Result<Vec<_>, D::Error>>()?,
+            )),
+            other => Err(D::Error::custom(format!(
+                "cost model: expected map or array, got {other}"
+            ))),
+        }
+    }
 }
 
 impl AlonzoCostModel {

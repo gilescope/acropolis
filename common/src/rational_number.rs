@@ -86,11 +86,47 @@ impl<'a, C> Decode<'a, C> for RationalNumber {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize, PartialEq, Debug, Clone)]
+#[derive(serde::Serialize, PartialEq, Debug, Clone)]
 #[serde(untagged)]
 pub enum ChameleonFraction {
     Float(f32),
     Fraction { numerator: u64, denominator: u64 },
+}
+
+// Hand-written rather than a derived `#[serde(untagged)]` impl: untagged
+// enums buffer content in a way that cannot match numbers when serde_json's
+// `arbitrary_precision` feature is enabled anywhere in the host dependency
+// tree (feature unification turns it on process-wide - substrate's
+// sp-genesis-builder does, for example). Going through `serde_json::Value`,
+// which understands the arbitrary-precision number encoding, keeps genesis
+// parsing working in such hosts.
+impl<'de> serde::Deserialize<'de> for ChameleonFraction {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match &value {
+            serde_json::Value::Number(n) => {
+                let f = n
+                    .as_f64()
+                    .ok_or_else(|| D::Error::custom("fraction: number out of f64 range"))?;
+                Ok(ChameleonFraction::Float(f as f32))
+            }
+            serde_json::Value::Object(map) => {
+                let field = |k: &str| {
+                    map.get(k).and_then(serde_json::Value::as_u64).ok_or_else(|| {
+                        D::Error::custom(format!("fraction: missing or invalid `{k}`"))
+                    })
+                };
+                Ok(ChameleonFraction::Fraction {
+                    numerator: field("numerator")?,
+                    denominator: field("denominator")?,
+                })
+            }
+            other => Err(D::Error::custom(format!(
+                "fraction: expected a number or {{numerator, denominator}}, got {other}"
+            ))),
+        }
+    }
 }
 
 impl ChameleonFraction {
